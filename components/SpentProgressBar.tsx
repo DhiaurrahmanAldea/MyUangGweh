@@ -32,7 +32,7 @@ function getProgressPresentation(
   switch (progress.kind) {
     case 'no-income':
       return {
-        label: 'No income recorded',
+        label: 'No funds recorded',
         textColor: progress.hasExpenses
           ? theme.colors.warning
           : theme.colors.textSecondary,
@@ -49,7 +49,7 @@ function getProgressPresentation(
       const isWarning = progress.percent >= 80;
       const fillPercent = Math.max(0, Math.min(100, progress.ratio * 100));
       return {
-        label: `${progress.percent}% of income spent`,
+        label: `${progress.percent}% of funds spent`,
         textColor: isWarning ? theme.colors.warning : theme.colors.accent,
         trackColor: theme.colors.surfaceMuted,
         fillColor: isWarning ? theme.colors.warning : theme.colors.accent,
@@ -59,7 +59,7 @@ function getProgressPresentation(
     }
     case 'over-budget':
       return {
-        label: `${progress.percent}% of income spent · Over income`,
+        label: `${progress.percent}% of funds spent · Over funds`,
         textColor: theme.colors.negative,
         trackColor: theme.colors.negativeSoft,
         fillColor: theme.colors.negative,
@@ -123,8 +123,8 @@ export function SpentProgressBar({
       accessibilityRole="progressbar"
       accessibilityLabel={
         comparisonText !== null
-          ? `Income spent, ${view.label}, ${comparisonText}`
-          : `Income spent, ${view.label}`
+          ? `Funds spent, ${view.label}, ${comparisonText}`
+          : `Funds spent, ${view.label}`
       }
       accessibilityValue={{
         min: 0,
@@ -150,7 +150,7 @@ export function SpentProgressBar({
             { color: theme.colors.textSecondary },
           ]}
         >
-          Income spent
+          Funds spent
         </Text>
         <Text
           style={[

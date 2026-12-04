@@ -28,7 +28,7 @@ import {
   useResponsiveLayout,
   type AppTheme,
 } from '../utils/theme';
-import { useMainTabs } from './MainTabsContext';
+import { useSwitchTab } from './MainTabsContext';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -157,10 +157,14 @@ export function ReportsScreen() {
   const theme = useAppTheme();
   const { horizontalPadding, isWide } = useResponsiveLayout();
   const navigation = useNavigation<RootStackNavigationProp>();
-  const { switchTab } = useMainTabs();
+  const switchTab = useSwitchTab();
   const settings = useSettings();
-  const { selectedMonth, stepSelectedMonth, resetToCurrentMonth } =
-    useSelectedMonth();
+  const {
+    selectedMonth,
+    setSelectedMonth,
+    stepSelectedMonth,
+    resetToCurrentMonth,
+  } = useSelectedMonth();
   const summary = useMonthSummary(selectedMonth);
 
   const comparison = getComparisonPresentation(
@@ -184,6 +188,7 @@ export function ReportsScreen() {
         month={selectedMonth}
         onPrev={() => stepSelectedMonth(-1)}
         onNext={() => stepSelectedMonth(1)}
+        onSelectMonth={setSelectedMonth}
         onResetToday={resetToCurrentMonth}
         onOpenSettings={() => navigation.navigate('Settings')}
       />

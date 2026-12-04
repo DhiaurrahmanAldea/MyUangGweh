@@ -25,6 +25,12 @@ export const MAX_RECEIPT_URI_LENGTH = 2048;
 
 export type TransactionType = 'income' | 'expense';
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type RecurringFrequency = 'monthly' | 'weekly';
+export type WeekdayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+export const WORKDAY_WEEKDAYS: readonly WeekdayIndex[] = [1, 2, 3, 4, 5];
+export const WEEKEND_WEEKDAYS: readonly WeekdayIndex[] = [0, 6];
+export const ALL_WEEKDAYS: readonly WeekdayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
 export interface CurrencyConfig {
   readonly code: CurrencyCode;
@@ -116,6 +122,32 @@ export const CATEGORY_ICONS = [
   'fitness-outline',
   'school-outline',
   'cart-outline',
+  'fast-food-outline',
+  'pizza-outline',
+  'beer-outline',
+  'bus-outline',
+  'train-outline',
+  'bicycle-outline',
+  'subway-outline',
+  'flash-outline',
+  'water-outline',
+  'wifi-outline',
+  'phone-portrait-outline',
+  'shirt-outline',
+  'cut-outline',
+  'paw-outline',
+  'game-controller-outline',
+  'musical-notes-outline',
+  'tv-outline',
+  'construct-outline',
+  'medkit-outline',
+  'people-outline',
+  'sparkles-outline',
+  'cash-outline',
+  'card-outline',
+  'trending-up-outline',
+  'laptop-outline',
+  'shield-checkmark-outline',
 ] as const;
 
 export type CategoryIcon = (typeof CATEGORY_ICONS)[number];
@@ -149,6 +181,7 @@ interface TransactionBase {
   readonly createdAt: IsoTimestamp;
   readonly recurringRuleId: RecurringRuleId | null;
   readonly recurringMonth: YearMonth | null;
+  readonly recurringDate: IsoDate | null;
   readonly receiptUri: string | null;
 }
 
@@ -179,6 +212,10 @@ export interface RecurringRule {
   readonly startMonth: YearMonth;
   readonly isActive: boolean;
   readonly createdAt: IsoTimestamp;
+  readonly frequency: RecurringFrequency;
+  readonly weekdays: readonly WeekdayIndex[];
+  readonly startDate: IsoDate | null;
+  readonly excludedDates: readonly IsoDate[];
 }
 
 export interface TransactionFilter {
@@ -511,6 +548,59 @@ export function parseThemePreference(value: unknown): ThemePreference | null {
     return value;
   }
   return null;
+}
+
+export function parseRecurringFrequency(value: unknown): RecurringFrequency | null {
+  if (value === 'monthly' || value === 'weekly') {
+    return value;
+  }
+  return null;
+}
+
+const WEEKDAY_TOKEN_PATTERN = /^[0-6]$/;
+
+export function parseWeekdaysList(value: unknown): readonly WeekdayIndex[] | null {
+  if (value === null || value === undefined) {
+    return [];
+  }
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return [];
+  }
+  const seen = new Set<WeekdayIndex>();
+  for (const part of trimmed.split(',')) {
+    const token = part.trim();
+    if (!WEEKDAY_TOKEN_PATTERN.test(token)) {
+      return null;
+    }
+    seen.add(Number(token) as WeekdayIndex);
+  }
+  return Array.from(seen).sort((a, b) => a - b);
+}
+
+export function parseExcludedDatesList(value: unknown): readonly IsoDate[] | null {
+  if (value === null || value === undefined) {
+    return [];
+  }
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return [];
+  }
+  const seen = new Set<IsoDate>();
+  for (const part of trimmed.split(',')) {
+    const parsed = parseIsoDate(part.trim());
+    if (parsed === null) {
+      return null;
+    }
+    seen.add(parsed);
+  }
+  return Array.from(seen).sort();
 }
 
 export function parseReceiptUri(

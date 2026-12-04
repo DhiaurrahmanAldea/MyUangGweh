@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,6 +23,7 @@ import {
 import {
   useBudgetStore,
   useCategories,
+  useCategoryMap,
   useRecurringRules,
   useSelectedMonth,
   useSettings,
@@ -33,15 +34,17 @@ import {
   CURRENCIES,
   CURRENCY_CODES,
   toComputedMinorUnits,
-  type Category,
-  type CategoryId,
   type CurrencyCode,
   type RecurringRule,
   type ThemePreference,
 } from '../types/domain';
 import type { RootStackScreenProps } from '../types/navigation';
 import { serializeTransactionsToCsv } from '../utils/csv';
-import { currentYearMonth, todayIsoDate } from '../utils/date';
+import {
+  currentYearMonth,
+  formatRecurringScheduleLabel,
+  todayIsoDate,
+} from '../utils/date';
 import { formatMoney } from '../utils/money';
 import { clearAllReceiptImagesQuietly } from '../utils/receipt';
 import {
@@ -74,14 +77,9 @@ export function SettingsScreen(_props: RootStackScreenProps<'Settings'>) {
 
   const [isExporting, setIsExporting] = useState(false);
   const [ruleModalVisible, setRuleModalVisible] = useState(false);
+  const [editingRule, setEditingRule] = useState<RecurringRule | null>(null);
 
-  const categoryById = useMemo(() => {
-    const map = new Map<CategoryId, Category>();
-    for (const category of allCategories) {
-      map.set(category.id, category);
-    }
-    return map;
-  }, [allCategories]);
+  const categoryById = useCategoryMap();
 
   const handleSelectCurrency = useCallback(
     (nextCurrency: CurrencyCode) => {
@@ -124,11 +122,18 @@ export function SettingsScreen(_props: RootStackScreenProps<'Settings'>) {
   );
 
   const openAddRuleModal = useCallback(() => {
+    setEditingRule(null);
+    setRuleModalVisible(true);
+  }, []);
+
+  const openEditRuleModal = useCallback((rule: RecurringRule) => {
+    setEditingRule(rule);
     setRuleModalVisible(true);
   }, []);
 
   const closeAddRuleModal = useCallback(() => {
     setRuleModalVisible(false);
+    setEditingRule(null);
   }, []);
 
   const handleSaveRecurringRule = useCallback(
@@ -139,6 +144,7 @@ export function SettingsScreen(_props: RootStackScreenProps<'Settings'>) {
         selectedMonth <= todayMonth ? selectedMonth : todayMonth,
       );
       setRuleModalVisible(false);
+      setEditingRule(null);
     },
     [selectedMonth, store],
   );
@@ -154,6 +160,10 @@ export function SettingsScreen(_props: RootStackScreenProps<'Settings'>) {
         note: rule.note,
         startMonth: rule.startMonth,
         isActive: nextActive,
+        frequency: rule.frequency,
+        weekdays: rule.weekdays,
+        startDate: rule.startDate,
+        excludedDates: rule.excludedDates,
       });
       if (nextActive) {
         const todayMonth = currentYearMonth();
@@ -170,7 +180,7 @@ export function SettingsScreen(_props: RootStackScreenProps<'Settings'>) {
       const categoryName = categoryById.get(rule.categoryId)?.name ?? 'Other';
       Alert.alert(
         'Delete recurring rule?',
-        `Stop generating monthly "${categoryName}" transactions. Existing transactions are kept.`,
+        `Stop generating recurring "${categoryName}" transactions. Existing transactions are kept.`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -534,59 +544,73 @@ export function SettingsScreen(_props: RootStackScreenProps<'Settings'>) {
                   return (
                     <View key={rule.id}>
                       <View style={styles.ruleRow}>
-                        <View
-                          style={[
-                            styles.ruleIconBadge,
-                            { backgroundColor: badgeBg },
+                        <Pressable
+                          onPress={() => openEditRuleModal(rule)}
+                          android_ripple={{ color: theme.colors.ripple }}
+                          style={({ pressed }) => [
+                            styles.ruleMainTap,
+                            Platform.OS !== 'android' &&
+                              pressed && {
+                                backgroundColor: theme.colors.surfaceMuted,
+                              },
                           ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Edit ${titleText} recurring rule`}
                         >
-                          <Ionicons
-                            name={categoryIcon}
-                            size={18}
-                            color={categoryColor}
-                          />
-                        </View>
+                          <View
+                            style={[
+                              styles.ruleIconBadge,
+                              { backgroundColor: badgeBg },
+                            ]}
+                          >
+                            <Ionicons
+                              name={categoryIcon}
+                              size={18}
+                              color={categoryColor}
+                            />
+                          </View>
 
-                        <View style={styles.ruleMetaCol}>
-                          <Text
-                            style={[
-                              theme.typography.bodyStrong,
-                              {
-                                color: rule.isActive
-                                  ? theme.colors.text
-                                  : theme.colors.textMuted,
-                              },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {titleText}
-                          </Text>
-                          <Text
-                            style={[
-                              theme.typography.caption,
-                              { color: theme.colors.textSecondary },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {`Day ${rule.dayOfMonth} · Monthly`}
-                          </Text>
-                          <Text
-                            style={[
-                              theme.typography.bodyStrong,
-                              styles.ruleAmount,
-                              {
-                                color: rule.isActive
-                                  ? amountColor
-                                  : theme.colors.textMuted,
-                              },
-                            ]}
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            minimumFontScale={0.75}
-                          >
-                            {formattedAmount}
-                          </Text>
-                        </View>
+                          <View style={styles.ruleMetaCol}>
+                            <Text
+                              style={[
+                                theme.typography.bodyStrong,
+                                {
+                                  color: rule.isActive
+                                    ? theme.colors.text
+                                    : theme.colors.textMuted,
+                                },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {titleText}
+                            </Text>
+                            <Text
+                              style={[
+                                theme.typography.caption,
+                                { color: theme.colors.textSecondary },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {formatRecurringScheduleLabel(rule)}
+                            </Text>
+                            <Text
+                              style={[
+                                theme.typography.bodyStrong,
+                                styles.ruleAmount,
+                                {
+                                  color: rule.isActive
+                                    ? amountColor
+                                    : theme.colors.textMuted,
+                                },
+                              ]}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.75}
+                            >
+                              {formattedAmount}
+                            </Text>
+                          </View>
+                        </Pressable>
 
                         <View style={styles.ruleControls}>
                           <Switch
@@ -784,6 +808,7 @@ export function SettingsScreen(_props: RootStackScreenProps<'Settings'>) {
 
       <RecurringRuleModal
         visible={ruleModalVisible}
+        editingRule={editingRule}
         currency={settings.currency}
         categories={allCategories}
         defaultStartMonth={selectedMonth}
@@ -893,9 +918,17 @@ const styles = StyleSheet.create({
   ruleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    paddingRight: 10,
+  },
+  ruleMainTap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 14,
+    paddingRight: 6,
     paddingVertical: SPACING.md,
     gap: 10,
+    minHeight: 60,
   },
   ruleIconBadge: {
     width: 38,

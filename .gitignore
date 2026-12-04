@@ -43,3 +43,6 @@ yarn-error.*
 # local review recordings and screenshots
 *.mp4
 Screenshot_*.jpg
+
+# JetBrains IDEs
+.idea/

@@ -38,7 +38,6 @@ export function CategoryChipGrid({
               onPress={() => onSelect(category.id)}
               style={({ pressed }) => [
                 styles.chip,
-                !isSelected && !theme.isDark && theme.shadows.card,
                 {
                   borderRadius: theme.radius.md,
                   backgroundColor: isSelected

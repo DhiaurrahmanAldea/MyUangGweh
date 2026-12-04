@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Platform,
@@ -34,7 +34,7 @@ export interface TransactionRowProps {
 const SNAP_OPEN_OFFSET_X = -88;
 const LONG_PRESS_DELAY_MS = 320;
 
-export function TransactionRow({
+export const TransactionRow = React.memo(function TransactionRow({
   transaction,
   category,
   currency,
@@ -139,19 +139,27 @@ export function TransactionRow({
     [onSwipeDelete, setRowOpen, transaction],
   );
 
-  const deleteCueOpacity = translateX.interpolate({
-    inputRange: [SNAP_OPEN_OFFSET_X, -28, 0],
-    outputRange: [1, 0.35, 0],
-    extrapolate: 'clamp',
-  });
-
-  const deleteCueScale = reduceMotion
-    ? 1
-    : translateX.interpolate({
-        inputRange: [SNAP_OPEN_OFFSET_X, -24, 0],
-        outputRange: [1, 0.82, 0.72],
+  const deleteCueOpacity = useMemo(
+    () =>
+      translateX.interpolate({
+        inputRange: [SNAP_OPEN_OFFSET_X, -28, 0],
+        outputRange: [1, 0.35, 0],
         extrapolate: 'clamp',
-      });
+      }),
+    [translateX],
+  );
+
+  const deleteCueScale = useMemo(
+    () =>
+      reduceMotion
+        ? 1
+        : translateX.interpolate({
+            inputRange: [SNAP_OPEN_OFFSET_X, -24, 0],
+            outputRange: [1, 0.82, 0.72],
+            extrapolate: 'clamp',
+          }),
+    [reduceMotion, translateX],
+  );
 
   const categoryName = category?.name ?? 'Other';
   const categoryIcon = category?.icon ?? 'ellipsis-horizontal-circle-outline';
@@ -326,7 +334,7 @@ export function TransactionRow({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   outerWrapper: {

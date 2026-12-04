@@ -1,5 +1,5 @@
 import { DarkTheme, DefaultTheme, type Theme as NavigationTheme } from '@react-navigation/native';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import {
   AccessibilityInfo,
   useColorScheme,
@@ -18,7 +18,6 @@ import {
 export interface AppThemeColors {
   readonly canvas: string;
   readonly surface: string;
-  readonly surfaceElevated: string;
   readonly surfaceMuted: string;
   readonly border: string;
   readonly divider: string;
@@ -31,11 +30,8 @@ export interface AppThemeColors {
   readonly onAccent: string;
   readonly positive: string;
   readonly positiveSoft: string;
-  readonly positiveTintSurface: string;
-  readonly positiveBorder: string;
   readonly negative: string;
   readonly negativeSoft: string;
-  readonly negativeTintSurface: string;
   readonly negativeBorder: string;
   readonly warning: string;
   readonly warningSoft: string;
@@ -78,7 +74,6 @@ export interface AppThemeShadow {
 }
 
 export interface AppThemeShadows {
-  readonly card: AppThemeShadow;
   readonly floating: AppThemeShadow;
 }
 
@@ -182,13 +177,6 @@ function createTheme(isDark: boolean, colors: AppThemeColors): AppTheme {
     radius: RADIUS,
     typography: TYPOGRAPHY,
     shadows: {
-      card: {
-        shadowColor: colors.shadowColor,
-        shadowOffset: { width: 0, height: 0 },
-        shadowOpacity: 0,
-        shadowRadius: 0,
-        elevation: 0,
-      },
       floating: {
         shadowColor: colors.shadowColor,
         shadowOffset: { width: 0, height: 4 },
@@ -203,7 +191,6 @@ function createTheme(isDark: boolean, colors: AppThemeColors): AppTheme {
 export const LIGHT_THEME: AppTheme = createTheme(false, {
   canvas: '#F7F6F2',
   surface: '#FFFFFF',
-  surfaceElevated: '#FFFFFF',
   surfaceMuted: '#EFECE6',
   border: '#E4E0D8',
   divider: '#E7E4DC',
@@ -216,11 +203,8 @@ export const LIGHT_THEME: AppTheme = createTheme(false, {
   onAccent: '#FFFFFF',
   positive: '#15803D',
   positiveSoft: '#ECFDF3',
-  positiveTintSurface: '#F3FBF6',
-  positiveBorder: '#BBF7D0',
   negative: '#DC2626',
   negativeSoft: '#FEF2F2',
-  negativeTintSurface: '#FEF6F6',
   negativeBorder: '#FECACA',
   warning: '#B45309',
   warningSoft: '#FEF3C7',
@@ -241,7 +225,6 @@ export const LIGHT_THEME: AppTheme = createTheme(false, {
 export const DARK_THEME: AppTheme = createTheme(true, {
   canvas: '#0F1417',
   surface: '#182026',
-  surfaceElevated: '#1E2830',
   surfaceMuted: '#222C34',
   border: '#2A3640',
   divider: '#26323B',
@@ -254,11 +237,8 @@ export const DARK_THEME: AppTheme = createTheme(true, {
   onAccent: '#062824',
   positive: '#4ADE80',
   positiveSoft: '#113122',
-  positiveTintSurface: '#12251E',
-  positiveBorder: '#1E4633',
   negative: '#F87171',
   negativeSoft: '#3B181B',
-  negativeTintSurface: '#291719',
   negativeBorder: '#562428',
   warning: '#FBBF24',
   warningSoft: '#382A12',
@@ -287,16 +267,28 @@ function requireHexColor(value: string): HexColor {
 export const CATEGORY_COLOR_SWATCHES: readonly HexColor[] = [
   requireHexColor('#0F766E'),
   requireHexColor('#059669'),
+  requireHexColor('#16A34A'),
+  requireHexColor('#65A30D'),
+  requireHexColor('#0891B2'),
   requireHexColor('#0284C7'),
   requireHexColor('#2563EB'),
+  requireHexColor('#1D4ED8'),
+  requireHexColor('#1E3A8A'),
   requireHexColor('#4F46E5'),
   requireHexColor('#7C3AED'),
   requireHexColor('#9333EA'),
+  requireHexColor('#C026D3'),
   requireHexColor('#DB2777'),
+  requireHexColor('#E11D48'),
   requireHexColor('#DC2626'),
   requireHexColor('#EA580C'),
+  requireHexColor('#9A3412'),
   requireHexColor('#D97706'),
+  requireHexColor('#CA8A04'),
+  requireHexColor('#B45309'),
+  requireHexColor('#78350F'),
   requireHexColor('#64748B'),
+  requireHexColor('#334155'),
 ];
 
 export function colorWithAlpha(hexColor: string, alpha: number): string {
@@ -333,34 +325,64 @@ export function useAppTheme(): AppTheme {
   return resolveTheme(settings.theme, systemScheme);
 }
 
-export function useReduceMotion(): boolean {
-  const [reduceMotion, setReduceMotion] = useState(false);
+let reduceMotionSnapshot = false;
+const reduceMotionListeners = new Set<() => void>();
+let reduceMotionSubscription: { remove: () => void } | null = null;
+let reduceMotionRequestId = 0;
 
-  useEffect(() => {
-    let isMounted = true;
+function updateReduceMotionSnapshot(enabled: boolean): void {
+  if (reduceMotionSnapshot === enabled) {
+    return;
+  }
+  reduceMotionSnapshot = enabled;
+  for (const listener of reduceMotionListeners) {
+    listener();
+  }
+}
+
+function subscribeReduceMotion(listener: () => void): () => void {
+  const isFirstListener = reduceMotionListeners.size === 0;
+  reduceMotionListeners.add(listener);
+
+  if (isFirstListener) {
+    const requestId = ++reduceMotionRequestId;
     AccessibilityInfo.isReduceMotionEnabled().then(
       (enabled) => {
-        if (isMounted) {
-          setReduceMotion(enabled);
+        if (requestId === reduceMotionRequestId && reduceMotionListeners.size > 0) {
+          updateReduceMotionSnapshot(enabled);
         }
       },
       () => {},
     );
 
-    const subscription = AccessibilityInfo.addEventListener(
+    reduceMotionSubscription = AccessibilityInfo.addEventListener(
       'reduceMotionChanged',
       (enabled) => {
-        setReduceMotion(enabled);
+        updateReduceMotionSnapshot(enabled);
       },
     );
+  }
 
-    return () => {
-      isMounted = false;
-      subscription.remove();
-    };
-  }, []);
+  return () => {
+    reduceMotionListeners.delete(listener);
+    if (reduceMotionListeners.size === 0 && reduceMotionSubscription !== null) {
+      reduceMotionRequestId += 1;
+      reduceMotionSubscription.remove();
+      reduceMotionSubscription = null;
+    }
+  };
+}
 
-  return reduceMotion;
+function getReduceMotionSnapshot(): boolean {
+  return reduceMotionSnapshot;
+}
+
+export function useReduceMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeReduceMotion,
+    getReduceMotionSnapshot,
+    getReduceMotionSnapshot,
+  );
 }
 
 export interface ResponsiveLayout {

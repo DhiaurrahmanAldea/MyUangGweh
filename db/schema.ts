@@ -26,7 +26,7 @@ export interface SqlExecutor {
   withTransactionSync(task: () => void): void;
 }
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 function requireCategoryId(value: string): CategoryId {
   const parsed = parseCategoryId(value);
@@ -214,6 +214,53 @@ CREATE TABLE IF NOT EXISTS recurring_skips (
 
 export function applyMigrationV3(db: SqlExecutor): void {
   db.execSync(SCHEMA_V3_MIGRATION_SQL);
+}
+
+export const SCHEMA_V4_INDEX_AND_SKIPS_SQL = `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_recurring_date_unique
+  ON transactions(recurring_rule_id, recurring_date)
+  WHERE recurring_rule_id IS NOT NULL AND recurring_date IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS recurring_date_skips (
+  recurring_rule_id TEXT NOT NULL REFERENCES recurring_rules(id) ON DELETE CASCADE,
+  recurring_date TEXT NOT NULL CHECK (recurring_date LIKE '____-__-__' AND length(recurring_date) = 10),
+  PRIMARY KEY (recurring_rule_id, recurring_date)
+);
+`;
+
+export function applyMigrationV4(db: SqlExecutor): void {
+  const ruleColumns = new Set(
+    db
+      .getAllSync<unknown>('PRAGMA table_info(recurring_rules)', [])
+      .map(parseTableInfoColumnName),
+  );
+  if (!ruleColumns.has('frequency')) {
+    db.execSync(
+      "ALTER TABLE recurring_rules ADD COLUMN frequency TEXT NOT NULL DEFAULT 'monthly' CHECK (frequency IN ('monthly', 'weekly'));",
+    );
+  }
+  if (!ruleColumns.has('weekdays')) {
+    db.execSync('ALTER TABLE recurring_rules ADD COLUMN weekdays TEXT NULL;');
+  }
+  if (!ruleColumns.has('start_date')) {
+    db.execSync('ALTER TABLE recurring_rules ADD COLUMN start_date TEXT NULL;');
+  }
+  if (!ruleColumns.has('excluded_dates')) {
+    db.execSync(
+      "ALTER TABLE recurring_rules ADD COLUMN excluded_dates TEXT NOT NULL DEFAULT '';",
+    );
+  }
+
+  const txColumns = new Set(
+    db
+      .getAllSync<unknown>('PRAGMA table_info(transactions)', [])
+      .map(parseTableInfoColumnName),
+  );
+  if (!txColumns.has('recurring_date')) {
+    db.execSync('ALTER TABLE transactions ADD COLUMN recurring_date TEXT NULL;');
+  }
+
+  db.execSync(SCHEMA_V4_INDEX_AND_SKIPS_SQL);
 }
 
 export function insertDefaultCategories(db: SqlExecutor): void {

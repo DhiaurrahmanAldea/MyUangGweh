@@ -2,21 +2,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  ALL_WEEKDAYS,
   MAX_MONEY_MINOR_UNITS,
   MAX_RECEIPT_URI_LENGTH,
+  WEEKEND_WEEKDAYS,
+  WORKDAY_WEEKDAYS,
   ZERO_MINOR_UNITS,
   extractSafeReceiptExtension,
   isManagedReceiptUri,
   parseCategoryDraft,
   parseCategoryId,
+  parseExcludedDatesList,
   parseHexColor,
   parseIsoDate,
   parseIsoTimestamp,
   parseMinorUnits,
   parsePositiveMinorUnits,
   parseReceiptUri,
+  parseRecurringFrequency,
   parseTransactionDraft,
   parseTransactionId,
+  parseWeekdaysList,
   parseYearMonth,
   type Category,
   type CategoryId,
@@ -36,15 +42,19 @@ import {
 import { serializeTransactionsToCsv } from './csv';
 import {
   CALENDAR_WEEKDAY_LABELS,
+  SHORT_MONTH_NAMES,
   buildMonthCalendarGrid,
   clampDayToMonth,
   currentYearMonth,
   daysInYearMonth,
   formatFullDateLabel,
   formatMonthLabel,
+  formatRecurringScheduleLabel,
   formatSectionDateLabel,
   formatShortMonthLabel,
+  getIsoDateWeekday,
   isoDateToYearMonth,
+  makeYearMonth,
   monthDateRange,
   shiftIsoDate,
   stepYearMonth,
@@ -183,6 +193,7 @@ function makeIncome(
     createdAt: mustTs(createdAt),
     recurringRuleId: null,
     recurringMonth: null,
+    recurringDate: null,
     receiptUri: null,
   };
 }
@@ -205,6 +216,7 @@ function makeExpense(
     createdAt: mustTs(createdAt),
     recurringRuleId: null,
     recurringMonth: null,
+    recurringDate: null,
     receiptUri: null,
   };
 }
@@ -297,6 +309,17 @@ test('date utilities perform local calendar math without UTC shifts', () => {
   assert.equal(todayIsoDate(localMidnight), '2026-03-01');
   assert.equal(currentYearMonth(localMidnight), '2026-03');
   assert.equal(isoDateToYearMonth(mustIsoDate('2026-03-19')), '2026-03');
+
+  assert.equal(SHORT_MONTH_NAMES.length, 12);
+  assert.equal(SHORT_MONTH_NAMES[0], 'Jan');
+  assert.equal(SHORT_MONTH_NAMES[11], 'Dec');
+  assert.equal(makeYearMonth(2026, 1), '2026-01');
+  assert.equal(makeYearMonth(2026, 12), '2026-12');
+  assert.throws(() => makeYearMonth(2026, 0), RangeError);
+  assert.throws(() => makeYearMonth(2026, 13), RangeError);
+  assert.throws(() => makeYearMonth(2026, -1), RangeError);
+  assert.throws(() => makeYearMonth(1899, 1), RangeError);
+  assert.throws(() => makeYearMonth(10000, 1), RangeError);
 
   assert.equal(stepYearMonth(mustYearMonth('2026-01'), -1), '2025-12');
   assert.equal(stepYearMonth(mustYearMonth('2025-12'), 1), '2026-01');
@@ -511,6 +534,58 @@ test('monthly aggregations, carry-over, grouping, filtering, breakdown, and comp
   assert.equal(grouped.length, 2);
   const breakdown = categorySpendingBreakdown(transactions.slice(-4), TEST_CATEGORIES);
   assert.equal(breakdown.length, 2);
+
+  const minBoundarySummary = summarizeMonth(
+    mustYearMonth('1901-01'),
+    transactions,
+    TEST_CATEGORIES,
+    true,
+  );
+  assert.equal(minBoundarySummary.month, '1901-01');
+  assert.equal(minBoundarySummary.income, 0);
+  assert.equal(minBoundarySummary.expenses, 0);
+  assert.equal(minBoundarySummary.comparison.previousMonth, '1900-12');
+
+  const maxBoundarySummary = summarizeMonth(
+    mustYearMonth('9998-12'),
+    transactions,
+    TEST_CATEGORIES,
+    true,
+  );
+  assert.equal(maxBoundarySummary.month, '9998-12');
+  assert.equal(maxBoundarySummary.income, 0);
+  assert.equal(maxBoundarySummary.expenses, 0);
+  assert.equal(maxBoundarySummary.comparison.previousMonth, '9998-11');
+});
+
+test('summarizeMonth includes carryOverFromPrevious in spentProgress when carryOverEnabled is true', () => {
+  const transactions: readonly Transaction[] = [
+    makeIncome('t_prev_inc', 374_913, '2026-02-01'),
+    makeIncome('t_curr_inc', 1_081, '2026-03-01'),
+    makeExpense('t_curr_exp', 83_000, '2026-03-05', FOOD_CAT.id, 'Groceries'),
+  ];
+
+  const withCarryOver = summarizeMonth(
+    mustYearMonth('2026-03'),
+    transactions,
+    TEST_CATEGORIES,
+    true,
+  );
+  assert.equal(withCarryOver.spentProgress.kind, 'within-budget');
+  if (withCarryOver.spentProgress.kind === 'within-budget') {
+    assert.equal(withCarryOver.spentProgress.percent, 22);
+  }
+
+  const withoutCarryOver = summarizeMonth(
+    mustYearMonth('2026-03'),
+    transactions,
+    TEST_CATEGORIES,
+    false,
+  );
+  assert.equal(withoutCarryOver.spentProgress.kind, 'over-budget');
+  if (withoutCarryOver.spentProgress.kind === 'over-budget') {
+    assert.equal(withoutCarryOver.spentProgress.percent, 7678);
+  }
 });
 
 test('CSV serialization enforces header, RFC-4180 quoting, and formula injection neutralization', () => {
@@ -716,4 +791,83 @@ test('extractSafeReceiptExtension and isManagedReceiptUri validate receipt paths
   assert.equal(isManagedReceiptUri('   '), false);
   assert.equal(isManagedReceiptUri('file:///documents/photos/receipt_1.jpg'), false);
   assert.equal(isManagedReceiptUri('file:///documents/receipts/../secret.jpg'), false);
+});
+
+test('recurring frequency, weekday, excluded date parsers and schedule labels', () => {
+  assert.equal(parseRecurringFrequency('monthly'), 'monthly');
+  assert.equal(parseRecurringFrequency('weekly'), 'weekly');
+  assert.equal(parseRecurringFrequency('daily'), null);
+  assert.equal(parseRecurringFrequency(null), null);
+
+  assert.deepEqual(parseWeekdaysList(null), []);
+  assert.deepEqual(parseWeekdaysList(undefined), []);
+  assert.deepEqual(parseWeekdaysList(''), []);
+  assert.deepEqual(parseWeekdaysList('5,1,3,1'), [1, 3, 5]);
+  assert.deepEqual(parseWeekdaysList('0, 6'), [0, 6]);
+  assert.equal(parseWeekdaysList('7'), null);
+  assert.equal(parseWeekdaysList('1,,2'), null);
+  assert.equal(parseWeekdaysList('Mon'), null);
+  assert.equal(parseWeekdaysList(123), null);
+
+  assert.deepEqual(parseExcludedDatesList(null), []);
+  assert.deepEqual(parseExcludedDatesList(undefined), []);
+  assert.deepEqual(parseExcludedDatesList(''), []);
+  assert.deepEqual(
+    parseExcludedDatesList('2026-12-25, 2026-12-24, 2026-12-25'),
+    ['2026-12-24', '2026-12-25'],
+  );
+  assert.equal(parseExcludedDatesList('2026-02-30'), null);
+  assert.equal(parseExcludedDatesList('2026-12-25,bad'), null);
+  assert.equal(parseExcludedDatesList(42), null);
+
+  assert.equal(getIsoDateWeekday(mustIsoDate('2026-12-20')), 0);
+  assert.equal(getIsoDateWeekday(mustIsoDate('2026-12-21')), 1);
+  assert.equal(getIsoDateWeekday(mustIsoDate('2026-12-25')), 5);
+  assert.equal(getIsoDateWeekday(mustIsoDate('2026-12-26')), 6);
+
+  assert.equal(
+    formatRecurringScheduleLabel({
+      frequency: 'monthly',
+      dayOfMonth: 15,
+      weekdays: [],
+      excludedDates: [],
+    }),
+    'Day 15 · Monthly',
+  );
+  assert.equal(
+    formatRecurringScheduleLabel({
+      frequency: 'weekly',
+      dayOfMonth: 1,
+      weekdays: ALL_WEEKDAYS,
+      excludedDates: [],
+    }),
+    'Every day',
+  );
+  assert.equal(
+    formatRecurringScheduleLabel({
+      frequency: 'weekly',
+      dayOfMonth: 1,
+      weekdays: WORKDAY_WEEKDAYS,
+      excludedDates: [],
+    }),
+    'Mon-Fri',
+  );
+  assert.equal(
+    formatRecurringScheduleLabel({
+      frequency: 'weekly',
+      dayOfMonth: 1,
+      weekdays: WEEKEND_WEEKDAYS,
+      excludedDates: [mustIsoDate('2026-12-26')],
+    }),
+    'Weekends · 1 skip date',
+  );
+  assert.equal(
+    formatRecurringScheduleLabel({
+      frequency: 'weekly',
+      dayOfMonth: 1,
+      weekdays: [1, 3, 5],
+      excludedDates: [mustIsoDate('2026-12-25'), mustIsoDate('2027-01-01')],
+    }),
+    'Mon, Wed, Fri · 2 skip dates',
+  );
 });

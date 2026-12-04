@@ -1,8 +1,13 @@
 import {
+  ALL_WEEKDAYS,
+  WEEKEND_WEEKDAYS,
+  WORKDAY_WEEKDAYS,
   daysInGregorianMonth,
   parseIsoDate,
   parseYearMonth,
   type IsoDate,
+  type RecurringRule,
+  type WeekdayIndex,
   type YearMonth,
 } from '../types/domain';
 
@@ -21,7 +26,7 @@ const MONTH_NAMES = [
   'December',
 ] as const;
 
-const SHORT_MONTH_NAMES = [
+export const SHORT_MONTH_NAMES = [
   'Jan',
   'Feb',
   'Mar',
@@ -96,6 +101,10 @@ export function currentYearMonth(now: Date = new Date()): YearMonth {
 
 export function isoDateToYearMonth(date: IsoDate): YearMonth {
   return requireYearMonth(date.slice(0, 7));
+}
+
+export function makeYearMonth(year: number, monthNumber: number): YearMonth {
+  return requireYearMonth(`${year}-${pad2(monthNumber)}`);
 }
 
 export function stepYearMonth(month: YearMonth, deltaMonths: number): YearMonth {
@@ -173,6 +182,56 @@ export function formatFullDateLabel(date: IsoDate): string {
   const weekday = SHORT_WEEKDAY_NAMES[weekdayIndex] ?? '';
   const shortMonth = SHORT_MONTH_NAMES[month - 1] ?? '';
   return `${weekday}, ${day} ${shortMonth} ${year}`;
+}
+
+export function getIsoDateWeekday(date: IsoDate): WeekdayIndex {
+  const { year, month, day } = splitIsoDate(date);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay() as WeekdayIndex;
+}
+
+export function sameWeekdays(
+  a: readonly WeekdayIndex[],
+  b: readonly WeekdayIndex[],
+): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function formatRecurringScheduleLabel(
+  rule: Pick<RecurringRule, 'frequency' | 'dayOfMonth' | 'weekdays' | 'excludedDates'>,
+): string {
+  if (rule.frequency === 'monthly') {
+    return `Day ${rule.dayOfMonth} · Monthly`;
+  }
+
+  const normalized = Array.from(new Set(rule.weekdays)).sort((a, b) => a - b);
+  let daysLabel: string;
+  if (sameWeekdays(normalized, ALL_WEEKDAYS)) {
+    daysLabel = 'Every day';
+  } else if (sameWeekdays(normalized, WORKDAY_WEEKDAYS)) {
+    daysLabel = 'Mon-Fri';
+  } else if (sameWeekdays(normalized, WEEKEND_WEEKDAYS)) {
+    daysLabel = 'Weekends';
+  } else {
+    daysLabel = normalized.map((day) => SHORT_WEEKDAY_NAMES[day]).join(', ');
+  }
+
+  if (rule.excludedDates.length > 0) {
+    const skipLabel =
+      rule.excludedDates.length === 1
+        ? '1 skip date'
+        : `${rule.excludedDates.length} skip dates`;
+    return `${daysLabel} · ${skipLabel}`;
+  }
+
+  return daysLabel;
 }
 
 export function formatSectionDateLabel(

@@ -260,8 +260,8 @@ function insertSampleSeedRows(db: SqlExecutor, referenceDate: IsoDate): void {
 
   const insertSql = `
     INSERT OR IGNORE INTO transactions (
-      id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, receipt_uri
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)
+      id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, recurring_date, receipt_uri
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)
   `;
 
   SAMPLE_ENTRIES.forEach((entry, index) => {
@@ -322,6 +322,7 @@ export function resetDevSeed(
 ): void {
   db.withTransactionSync(() => {
     db.runSync('DELETE FROM transactions', []);
+    db.runSync('DELETE FROM recurring_date_skips', []);
     db.runSync('DELETE FROM recurring_skips', []);
     db.runSync('DELETE FROM recurring_rules', []);
     db.runSync('DELETE FROM categories', []);

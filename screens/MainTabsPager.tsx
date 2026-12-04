@@ -37,6 +37,7 @@ import {
 import { CategoriesScreen } from './CategoriesScreen';
 import { DashboardScreen } from './DashboardScreen';
 import {
+  MainTabsActionsContext,
   MainTabsContext,
   type MainTabsContextValue,
 } from './MainTabsContext';
@@ -85,21 +86,6 @@ function getTabLabel(tab: MainTabKey): string {
       return 'Reports';
     case 'Categories':
       return 'Categories';
-    default:
-      return assertNever(tab);
-  }
-}
-
-function renderTabPage(tab: MainTabKey): React.ReactElement {
-  switch (tab) {
-    case 'Dashboard':
-      return <DashboardScreen />;
-    case 'Transactions':
-      return <TransactionsScreen />;
-    case 'Reports':
-      return <ReportsScreen />;
-    case 'Categories':
-      return <CategoriesScreen />;
     default:
       return assertNever(tab);
   }
@@ -379,49 +365,60 @@ export function MainTabsPager() {
     [pageWidth, reduceMotion, scrollX],
   );
 
+  const tabPages = useMemo<Record<MainTabKey, React.ReactElement>>(
+    () => ({
+      Dashboard: <DashboardScreen />,
+      Transactions: <TransactionsScreen />,
+      Reports: <ReportsScreen />,
+      Categories: <CategoriesScreen />,
+    }),
+    [],
+  );
+
   const bottomInset = Math.max(insets.bottom, theme.spacing.sm);
 
   return (
-    <MainTabsContext.Provider value={contextValue}>
-      <View
-        style={[styles.container, { backgroundColor: theme.colors.canvas }]}
-      >
-        <View style={styles.pagerHost} onLayout={handlePagerLayout}>
-          <Animated.ScrollView
-            ref={scrollViewRef}
-            style={styles.pager}
-            contentContainerStyle={styles.pagerContent}
-            horizontal={true}
-            pagingEnabled={true}
-            directionalLockEnabled={true}
-            bounces={true}
-            overScrollMode="never"
-            showsHorizontalScrollIndicator={false}
-            scrollEventThrottle={16}
-            keyboardDismissMode="on-drag"
-            nestedScrollEnabled={true}
-            onScrollBeginDrag={handleScrollBeginDrag}
-            onScroll={handleScroll}
-            onMomentumScrollEnd={handleScrollEnd}
-            onScrollEndDrag={handleScrollEnd}
-          >
-            {MAIN_TABS.map((tab, index) => (
-              <View
-                key={tab}
-                style={[
-                  styles.page,
-                  { width: pageWidth },
-                  index > 0 && {
-                    borderLeftWidth: StyleSheet.hairlineWidth,
-                    borderLeftColor: theme.colors.divider,
-                  },
-                ]}
-              >
-                {renderTabPage(tab)}
-              </View>
-            ))}
-          </Animated.ScrollView>
-        </View>
+    <MainTabsActionsContext.Provider value={switchTab}>
+      <MainTabsContext.Provider value={contextValue}>
+        <View
+          style={[styles.container, { backgroundColor: theme.colors.canvas }]}
+        >
+          <View style={styles.pagerHost} onLayout={handlePagerLayout}>
+            <Animated.ScrollView
+              ref={scrollViewRef}
+              style={styles.pager}
+              contentContainerStyle={styles.pagerContent}
+              horizontal={true}
+              pagingEnabled={true}
+              directionalLockEnabled={true}
+              bounces={true}
+              overScrollMode="never"
+              showsHorizontalScrollIndicator={false}
+              scrollEventThrottle={16}
+              keyboardDismissMode="on-drag"
+              nestedScrollEnabled={true}
+              onScrollBeginDrag={handleScrollBeginDrag}
+              onScroll={handleScroll}
+              onMomentumScrollEnd={handleScrollEnd}
+              onScrollEndDrag={handleScrollEnd}
+            >
+              {MAIN_TABS.map((tab, index) => (
+                <View
+                  key={tab}
+                  style={[
+                    styles.page,
+                    { width: pageWidth },
+                    index > 0 && {
+                      borderLeftWidth: StyleSheet.hairlineWidth,
+                      borderLeftColor: theme.colors.divider,
+                    },
+                  ]}
+                >
+                  {tabPages[tab]}
+                </View>
+              ))}
+            </Animated.ScrollView>
+          </View>
 
         <View
           style={[
@@ -542,8 +539,9 @@ export function MainTabsPager() {
             </View>
           </ScreenContainer>
         </View>
-      </View>
-    </MainTabsContext.Provider>
+        </View>
+      </MainTabsContext.Provider>
+    </MainTabsActionsContext.Provider>
   );
 }
 

@@ -10,16 +10,15 @@ import { SpentProgressBar } from '../components/SpentProgressBar';
 import { SummaryCardRow } from '../components/SummaryCardRow';
 import { TransactionRow } from '../components/TransactionRow';
 import {
-  useCategories,
+  useCategoryMap,
   useMonthSummary,
   useSelectedMonth,
   useSettings,
 } from '../db/BudgetProvider';
 import {
   assertNever,
-  type Category,
+  toComputedMinorUnits,
   type CategoryBreakdownItem,
-  type CategoryId,
 } from '../types/domain';
 import type { RootStackNavigationProp } from '../types/navigation';
 import { formatMonthLabel } from '../utils/date';
@@ -32,7 +31,7 @@ import {
   useResponsiveLayout,
   type AppTheme,
 } from '../utils/theme';
-import { useMainTabs } from './MainTabsContext';
+import { useSwitchTab } from './MainTabsContext';
 
 type AlertStatus = Extract<
   CategoryBreakdownItem['budgetStatus'],
@@ -73,20 +72,16 @@ export function DashboardScreen() {
   const theme = useAppTheme();
   const { horizontalPadding } = useResponsiveLayout();
   const navigation = useNavigation<RootStackNavigationProp>();
-  const { switchTab } = useMainTabs();
+  const switchTab = useSwitchTab();
   const settings = useSettings();
-  const { selectedMonth, stepSelectedMonth, resetToCurrentMonth } =
-    useSelectedMonth();
+  const {
+    selectedMonth,
+    setSelectedMonth,
+    stepSelectedMonth,
+    resetToCurrentMonth,
+  } = useSelectedMonth();
   const summary = useMonthSummary(selectedMonth);
-  const categories = useCategories();
-
-  const categoryById = useMemo(() => {
-    const map = new Map<CategoryId, Category>();
-    for (const category of categories) {
-      map.set(category.id, category);
-    }
-    return map;
-  }, [categories]);
+  const categoryById = useCategoryMap();
 
   const budgetAlerts = useMemo<readonly BudgetAlertItem[]>(() => {
     const alerts: BudgetAlertItem[] = [];
@@ -108,6 +103,10 @@ export function DashboardScreen() {
     return alerts;
   }, [summary.expenseBreakdown]);
 
+  const spendingBase = settings.carryOverEnabled
+    ? toComputedMinorUnits(summary.income + summary.carryOverFromPrevious)
+    : summary.income;
+
   return (
     <SafeAreaView
       edges={['top']}
@@ -117,6 +116,7 @@ export function DashboardScreen() {
         month={selectedMonth}
         onPrev={() => stepSelectedMonth(-1)}
         onNext={() => stepSelectedMonth(1)}
+        onSelectMonth={setSelectedMonth}
         onResetToday={resetToCurrentMonth}
         onOpenSettings={() => navigation.navigate('Settings')}
       />
@@ -140,7 +140,7 @@ export function DashboardScreen() {
 
             <SpentProgressBar
               progress={summary.spentProgress}
-              income={summary.income}
+              income={spendingBase}
               expenses={summary.expenses}
               currency={settings.currency}
             />

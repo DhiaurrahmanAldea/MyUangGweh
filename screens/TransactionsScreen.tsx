@@ -24,6 +24,7 @@ import { UndoToast } from '../components/UndoToast';
 import {
   useBudgetStore,
   useCategories,
+  useCategoryMap,
   useMonthSummary,
   useSelectedMonth,
   useSettings,
@@ -165,8 +166,12 @@ export function TransactionsScreen() {
   } = useMainTabs();
   const store = useBudgetStore();
   const settings = useSettings();
-  const { selectedMonth, stepSelectedMonth, resetToCurrentMonth } =
-    useSelectedMonth();
+  const {
+    selectedMonth,
+    setSelectedMonth,
+    stepSelectedMonth,
+    resetToCurrentMonth,
+  } = useSelectedMonth();
   const summary = useMonthSummary(selectedMonth);
   const allCategories = useCategories();
 
@@ -208,13 +213,7 @@ export function TransactionsScreen() {
     clearPendingTransactionsFilter();
   }, [pendingTransactionsFilter, clearPendingTransactionsFilter]);
 
-  const categoryById = useMemo(() => {
-    const map = new Map<CategoryId, Category>();
-    for (const category of allCategories) {
-      map.set(category.id, category);
-    }
-    return map;
-  }, [allCategories]);
+  const categoryById = useCategoryMap();
 
   const filterCategories = useMemo(() => {
     if (typeFilter === 'all') {
@@ -346,6 +345,16 @@ export function TransactionsScreen() {
     ],
   );
 
+  const handlePressTransaction = useCallback(
+    (tx: Transaction) => {
+      navigation.navigate('TransactionForm', {
+        mode: 'edit',
+        transactionId: tx.id,
+      });
+    },
+    [navigation],
+  );
+
   const renderItem = useCallback(
     ({
       item,
@@ -374,12 +383,7 @@ export function TransactionsScreen() {
               currency={settings.currency}
               showDate={false}
               showDivider={!isLast}
-              onPress={(tx) =>
-                navigation.navigate('TransactionForm', {
-                  mode: 'edit',
-                  transactionId: tx.id,
-                })
-              }
+              onPress={handlePressTransaction}
               onSwipeDelete={handleSwipeDelete}
               isDeleteOpen={openDeleteId === item.id}
               onToggleDeleteOpen={setOpenDeleteId}
@@ -390,9 +394,9 @@ export function TransactionsScreen() {
     },
     [
       categoryById,
+      handlePressTransaction,
       handleSwipeDelete,
       horizontalPadding,
-      navigation,
       openDeleteId,
       settings.currency,
       theme.colors.border,
@@ -433,6 +437,7 @@ export function TransactionsScreen() {
         month={selectedMonth}
         onPrev={() => stepSelectedMonth(-1)}
         onNext={() => stepSelectedMonth(1)}
+        onSelectMonth={setSelectedMonth}
         onResetToday={resetToCurrentMonth}
         onOpenSettings={() => navigation.navigate('Settings')}
       />

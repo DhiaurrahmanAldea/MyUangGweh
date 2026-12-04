@@ -281,43 +281,38 @@ export function groupTransactionsByDate(
   transactions: readonly Transaction[],
 ): DailyTransactionGroup[] {
   const sorted = [...transactions].sort(compareTransactionsDescending);
-  const groups: DailyTransactionGroup[] = [];
+  const groups: {
+    date: DailyTransactionGroup['date'];
+    income: number;
+    expenses: number;
+    transactions: Transaction[];
+  }[] = [];
 
   for (const transaction of sorted) {
     const last = groups[groups.length - 1];
     if (last && last.date === transaction.date) {
-      const mutableTransactions = [...last.transactions, transaction];
-      const nextIncome =
-        transaction.type === 'income'
-          ? toComputedMinorUnits(last.income + transaction.amount)
-          : last.income;
-      const nextExpenses =
-        transaction.type === 'expense'
-          ? toComputedMinorUnits(last.expenses + transaction.amount)
-          : last.expenses;
-      groups[groups.length - 1] = {
-        date: last.date,
-        income: nextIncome,
-        expenses: nextExpenses,
-        transactions: mutableTransactions,
-      };
+      last.transactions.push(transaction);
+      if (transaction.type === 'income') {
+        last.income += transaction.amount;
+      } else {
+        last.expenses += transaction.amount;
+      }
     } else {
       groups.push({
         date: transaction.date,
-        income:
-          transaction.type === 'income'
-            ? toComputedMinorUnits(transaction.amount)
-            : ZERO_MINOR_UNITS,
-        expenses:
-          transaction.type === 'expense'
-            ? toComputedMinorUnits(transaction.amount)
-            : ZERO_MINOR_UNITS,
+        income: transaction.type === 'income' ? transaction.amount : 0,
+        expenses: transaction.type === 'expense' ? transaction.amount : 0,
         transactions: [transaction],
       });
     }
   }
 
-  return groups;
+  return groups.map((group) => ({
+    date: group.date,
+    income: toComputedMinorUnits(group.income),
+    expenses: toComputedMinorUnits(group.expenses),
+    transactions: group.transactions,
+  }));
 }
 
 export function categorySpendingBreakdown(
@@ -467,6 +462,9 @@ export function summarizeMonth(
     ? carryOverBalance(allTransactions, selectedMonth)
     : ZERO_MINOR_UNITS;
   const effectiveBalance = toComputedMinorUnits(carryOverFromPrevious + balance);
+  const spendingBase = carryOverEnabled
+    ? toComputedMinorUnits(income + carryOverFromPrevious)
+    : income;
 
   return {
     month: selectedMonth,
@@ -475,7 +473,7 @@ export function summarizeMonth(
     balance,
     carryOverFromPrevious,
     effectiveBalance,
-    spentProgress: spentPercentage(income, expenses),
+    spentProgress: spentPercentage(spendingBase, expenses),
     transactions: monthTransactions,
     recentTransactions: monthTransactions.slice(0, RECENT_TRANSACTION_LIMIT),
     expenseBreakdown: categorySpendingBreakdown(monthTransactions, categories),

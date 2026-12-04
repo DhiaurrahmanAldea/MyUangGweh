@@ -2,7 +2,7 @@
   "expo": {
     "name": "MyUangGweh",
     "slug": "myuanggweh",
-    "version": "1.0.0",
+    "version": "1.0.31",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -13,12 +13,14 @@
     "android": {
       "package": "com.aldea.myuanggweh",
       "adaptiveIcon": {
-        "backgroundColor": "#0F766E",
+        "backgroundColor": "#1E4DB7",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundImage": "./assets/android-icon-background.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -33,6 +35,12 @@
           "cameraPermission": "Allow MyUangGweh to take receipt photos for transactions."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "9b3db864-f5d8-46e9-b99a-f8b2fdd50e27"
+      }
+    },
+    "owner": "totallynotdroop"
   }
 }

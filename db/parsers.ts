@@ -2,18 +2,22 @@ import {
   parseCategoryIcon,
   parseCategoryId,
   parseCurrencyCode,
+  parseExcludedDatesList,
   parseHexColor,
   parseIsoDate,
   parseIsoTimestamp,
   parsePositiveMinorUnits,
   parseReceiptUri,
+  parseRecurringFrequency,
   parseRecurringRuleId,
   parseThemePreference,
   parseTransactionId,
   parseTransactionType,
+  parseWeekdaysList,
   parseYearMonth,
   type AppSettings,
   type Category,
+  type IsoDate,
   type RecurringRule,
   type RecurringRuleId,
   type Transaction,
@@ -74,6 +78,11 @@ export function parseUserVersionRow(row: unknown): number {
 export function parseCountRow(row: unknown): number {
   const record = expectRecord(row, 'COUNT(*)');
   return expectInteger(record.count, 'count');
+}
+
+export function parseNetRow(row: unknown): number {
+  const record = expectRecord(row, 'SUM(net)');
+  return expectInteger(record.net, 'net');
 }
 
 export function parseTableInfoColumnName(row: unknown): string {
@@ -146,6 +155,11 @@ export function parseTransactionRow(row: unknown): Transaction {
       ? null
       : expectParsed(parseYearMonth(record.recurring_month), 'transaction.recurring_month');
 
+  const recurringDate =
+    record.recurring_date === null || record.recurring_date === undefined
+      ? null
+      : expectParsed(parseIsoDate(record.recurring_date), 'transaction.recurring_date');
+
   const receiptResult = parseReceiptUri(record.receipt_uri);
   if (!receiptResult.ok) {
     throw new Error('Failed domain validation for transaction.receipt_uri');
@@ -163,6 +177,7 @@ export function parseTransactionRow(row: unknown): Transaction {
       createdAt,
       recurringRuleId,
       recurringMonth,
+      recurringDate,
       receiptUri,
     };
   }
@@ -177,6 +192,7 @@ export function parseTransactionRow(row: unknown): Transaction {
     createdAt,
     recurringRuleId,
     recurringMonth,
+    recurringDate,
     receiptUri,
   };
 }
@@ -201,6 +217,25 @@ export function parseRecurringRuleRow(row: unknown): RecurringRule {
     parseIsoTimestamp(record.created_at),
     'recurring_rule.created_at',
   );
+  const frequency =
+    record.frequency === null || record.frequency === undefined
+      ? 'monthly'
+      : expectParsed(
+          parseRecurringFrequency(record.frequency),
+          'recurring_rule.frequency',
+        );
+  const weekdays = expectParsed(
+    parseWeekdaysList(record.weekdays),
+    'recurring_rule.weekdays',
+  );
+  const startDate =
+    record.start_date === null || record.start_date === undefined
+      ? null
+      : expectParsed(parseIsoDate(record.start_date), 'recurring_rule.start_date');
+  const excludedDates = expectParsed(
+    parseExcludedDatesList(record.excluded_dates),
+    'recurring_rule.excluded_dates',
+  );
 
   return {
     id,
@@ -212,6 +247,10 @@ export function parseRecurringRuleRow(row: unknown): RecurringRule {
     startMonth,
     isActive,
     createdAt,
+    frequency,
+    weekdays,
+    startDate,
+    excludedDates,
   };
 }
 
@@ -247,4 +286,20 @@ export function parseRecurringSkipRow(row: unknown): {
     'recurring_skip.recurring_month',
   );
   return { recurringRuleId, recurringMonth };
+}
+
+export function parseRecurringDateSkipRow(row: unknown): {
+  readonly recurringRuleId: RecurringRuleId;
+  readonly recurringDate: IsoDate;
+} {
+  const record = expectRecord(row, 'recurring_date_skip');
+  const recurringRuleId = expectParsed(
+    parseRecurringRuleId(record.recurring_rule_id),
+    'recurring_date_skip.recurring_rule_id',
+  );
+  const recurringDate = expectParsed(
+    parseIsoDate(record.recurring_date),
+    'recurring_date_skip.recurring_date',
+  );
+  return { recurringRuleId, recurringDate };
 }

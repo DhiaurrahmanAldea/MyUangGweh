@@ -29,12 +29,14 @@ import {
 export interface CalendarDropdownProps {
   readonly visible: boolean;
   readonly selectedDate: IsoDate;
+  readonly selectedDates?: readonly IsoDate[];
   readonly onSelectDate: (date: IsoDate) => void;
 }
 
 export function CalendarDropdown({
   visible,
   selectedDate,
+  selectedDates,
   onSelectDate,
 }: CalendarDropdownProps) {
   const theme = useAppTheme();
@@ -89,6 +91,10 @@ export function CalendarDropdown({
   }, [visible, reduceMotion, opacity, translateY]);
 
   const cells = useMemo(() => buildMonthCalendarGrid(viewMonth), [viewMonth]);
+  const selectedDateSet = useMemo(
+    () => (selectedDates !== undefined ? new Set<IsoDate>(selectedDates) : null),
+    [selectedDates],
+  );
   const today = todayIsoDate();
   const activeMonth = currentYearMonth();
   const showTodayJump = viewMonth !== activeMonth;
@@ -207,7 +213,10 @@ export function CalendarDropdown({
             return <View key={`empty_${index}`} style={styles.dayCell} />;
           }
 
-          const isSelected = dayIso === selectedDate;
+          const isSelected =
+            selectedDateSet !== null
+              ? selectedDateSet.has(dayIso)
+              : dayIso === selectedDate;
           const isToday = dayIso === today;
           const dayNumber = String(Number(dayIso.slice(8, 10)));
 

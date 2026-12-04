@@ -1,16 +1,20 @@
 import {
+  ZERO_MINOR_UNITS,
   parseCategoryId,
   parseIsoTimestamp,
   parseReceiptUri,
   parseRecurringRuleId,
   parseTransactionId,
+  toComputedMinorUnits,
   type AppSettings,
   type Category,
   type CategoryId,
   type IsoDate,
   type IsoTimestamp,
+  type MinorUnits,
   type MonthSummary,
   type PositiveMinorUnits,
+  type RecurringFrequency,
   type RecurringRule,
   type RecurringRuleId,
   type Transaction,
@@ -18,13 +22,31 @@ import {
   type TransactionType,
   type ValidatedCategoryDraft,
   type ValidatedTransactionDraft,
+  type WeekdayIndex,
   type YearMonth,
 } from '../types/domain';
-import { clampDayToMonth, stepYearMonth } from '../utils/date';
-import { summarizeMonth } from '../utils/money';
+import {
+  clampDayToMonth,
+  getIsoDateWeekday,
+  isoDateToYearMonth,
+  monthDateRange,
+  shiftIsoDate,
+  stepYearMonth,
+  todayIsoDate,
+} from '../utils/date';
+import {
+  categorySpendingBreakdown,
+  monthOverMonthComparison,
+  remainingBalance,
+  spentPercentage,
+  totalExpenses,
+  totalIncome,
+} from '../utils/money';
 import {
   parseCategoryRow,
   parseCountRow,
+  parseNetRow,
+  parseRecurringDateSkipRow,
   parseRecurringRuleRow,
   parseRecurringSkipRow,
   parseSettingsRow,
@@ -38,6 +60,7 @@ import {
   SCHEMA_V1_DDL,
   applyMigrationV2,
   applyMigrationV3,
+  applyMigrationV4,
   insertDefaultCategories,
   insertDefaultSettings,
   type SqlExecutor,
@@ -53,6 +76,10 @@ export interface RecurringRuleDraft {
   readonly note: string;
   readonly startMonth: YearMonth;
   readonly isActive: boolean;
+  readonly frequency?: RecurringFrequency;
+  readonly weekdays?: readonly WeekdayIndex[];
+  readonly startDate?: IsoDate | null;
+  readonly excludedDates?: readonly IsoDate[];
 }
 
 export interface DeleteCategoryResult {
@@ -82,9 +109,11 @@ export interface BudgetStore {
   updateSettings(patch: SettingsUpdatePatch): AppSettings;
   saveRecurringRule(draft: RecurringRuleDraft): RecurringRule;
   deleteRecurringRule(id: RecurringRuleId): void;
-  materializeRecurringThrough(targetMonth: YearMonth): number;
+  materializeRecurringThrough(targetMonth: YearMonth, referenceToday?: IsoDate): number;
   resetDevSeed(referenceDate?: IsoDate): void;
 }
+
+const RECENT_TRANSACTION_LIMIT = 5;
 
 let idCounter = 0;
 
@@ -161,6 +190,10 @@ export function initDatabase(
         applyMigrationV3(db);
         db.execSync('PRAGMA user_version = 3;');
       }
+      if (versionInTx < 4) {
+        applyMigrationV4(db);
+        db.execSync('PRAGMA user_version = 4;');
+      }
     });
   }
 
@@ -230,13 +263,41 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
   function queryAllTransactions(): readonly Transaction[] {
     const rows = db.getAllSync<unknown>(
       `
-      SELECT id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, receipt_uri
+      SELECT id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, recurring_date, receipt_uri
       FROM transactions
       ORDER BY date DESC, created_at DESC, id DESC
       `,
       [],
     );
     return rows.map(parseTransactionRow);
+  }
+
+  function queryTransactionsInRange(
+    start: IsoDate,
+    nextStart: IsoDate,
+  ): readonly Transaction[] {
+    const rows = db.getAllSync<unknown>(
+      `
+      SELECT id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, recurring_date, receipt_uri
+      FROM transactions
+      WHERE date >= ? AND date < ?
+      ORDER BY date DESC, created_at DESC, id DESC
+      `,
+      [start, nextStart],
+    );
+    return rows.map(parseTransactionRow);
+  }
+
+  function queryCarryOverBefore(start: IsoDate): MinorUnits {
+    const row = db.getFirstSync<unknown>(
+      `
+      SELECT COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE -amount END), 0) AS net
+      FROM transactions
+      WHERE date < ?
+      `,
+      [start],
+    );
+    return toComputedMinorUnits(row === null ? 0 : parseNetRow(row));
   }
 
   function queryTransactionCount(): number {
@@ -250,7 +311,7 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
   function queryTransactionById(id: TransactionId): Transaction | null {
     const row = db.getFirstSync<unknown>(
       `
-      SELECT id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, receipt_uri
+      SELECT id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, recurring_date, receipt_uri
       FROM transactions
       WHERE id = ?
       `,
@@ -262,7 +323,7 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
   function queryRecurringRules(): readonly RecurringRule[] {
     const rows = db.getAllSync<unknown>(
       `
-      SELECT id, type, amount, category_id, day_of_month, note, start_month, is_active, created_at
+      SELECT id, type, amount, category_id, day_of_month, note, start_month, is_active, created_at, frequency, weekdays, start_date, excluded_dates
       FROM recurring_rules
       ORDER BY created_at DESC, id DESC
       `,
@@ -323,10 +384,39 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
     if (cached) {
       return cached;
     }
-    const allTransactions = getAllTransactions();
+    const previousMonth = stepYearMonth(month, -1);
+    const prevRange = monthDateRange(previousMonth);
+    const currRange = monthDateRange(month);
+    const twoMonthTxs = queryTransactionsInRange(prevRange.start, currRange.nextStart);
+    const monthTransactions = twoMonthTxs.filter(
+      (transaction) => transaction.date >= currRange.start && transaction.date < currRange.nextStart,
+    );
     const categories = getCategories();
     const settings = getSettings();
-    const summary = summarizeMonth(month, allTransactions, categories, settings.carryOverEnabled);
+    const income = totalIncome(monthTransactions);
+    const expenses = totalExpenses(monthTransactions);
+    const balance = remainingBalance(income, expenses);
+    const carryOverFromPrevious = settings.carryOverEnabled
+      ? queryCarryOverBefore(currRange.start)
+      : ZERO_MINOR_UNITS;
+    const effectiveBalance = toComputedMinorUnits(carryOverFromPrevious + balance);
+    const spendingBase = settings.carryOverEnabled
+      ? toComputedMinorUnits(income + carryOverFromPrevious)
+      : income;
+
+    const summary: MonthSummary = {
+      month,
+      income,
+      expenses,
+      balance,
+      carryOverFromPrevious,
+      effectiveBalance,
+      spentProgress: spentPercentage(spendingBase, expenses),
+      transactions: monthTransactions,
+      recentTransactions: monthTransactions.slice(0, RECENT_TRANSACTION_LIMIT),
+      expenseBreakdown: categorySpendingBreakdown(monthTransactions, categories),
+      comparison: monthOverMonthComparison(month, twoMonthTxs),
+    };
     cachedMonthSummaries.set(month, summary);
     return summary;
   }
@@ -367,8 +457,8 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
         db.runSync(
           `
           INSERT INTO transactions (
-            id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, receipt_uri
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+            id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, recurring_date, receipt_uri
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)
           `,
           [
             newId,
@@ -411,6 +501,12 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
           [existing.recurringRuleId, existing.recurringMonth],
         );
       }
+      if (existing.recurringRuleId !== null && existing.recurringDate !== null) {
+        db.runSync(
+          'INSERT OR IGNORE INTO recurring_date_skips (recurring_rule_id, recurring_date) VALUES (?, ?)',
+          [existing.recurringRuleId, existing.recurringDate],
+        );
+      }
       deleted = existing;
     });
 
@@ -445,6 +541,7 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
 
       let targetRecurringRuleId: RecurringRuleId | null = transaction.recurringRuleId;
       let targetRecurringMonth: YearMonth | null = transaction.recurringMonth;
+      let targetRecurringDate: IsoDate | null = transaction.recurringDate;
       if (targetRecurringRuleId !== null) {
         const ruleExistsRow = db.getFirstSync<unknown>(
           'SELECT COUNT(*) AS count FROM recurring_rules WHERE id = ?',
@@ -454,14 +551,15 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
         if (!hasRule) {
           targetRecurringRuleId = null;
           targetRecurringMonth = null;
+          targetRecurringDate = null;
         }
       }
 
       db.runSync(
         `
         INSERT OR IGNORE INTO transactions (
-          id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, receipt_uri
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, recurring_date, receipt_uri
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         [
           transaction.id,
@@ -473,6 +571,7 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
           transaction.createdAt,
           targetRecurringRuleId,
           targetRecurringMonth,
+          targetRecurringDate,
           receiptResult.value,
         ],
       );
@@ -481,6 +580,12 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
         db.runSync(
           'DELETE FROM recurring_skips WHERE recurring_rule_id = ? AND recurring_month = ?',
           [targetRecurringRuleId, targetRecurringMonth],
+        );
+      }
+      if (targetRecurringRuleId !== null && targetRecurringDate !== null) {
+        db.runSync(
+          'DELETE FROM recurring_date_skips WHERE recurring_rule_id = ? AND recurring_date = ?',
+          [targetRecurringRuleId, targetRecurringDate],
         );
       }
     });
@@ -514,6 +619,12 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
         const existing = parseCategoryRow(existingRow);
         if (existing.type !== draft.type) {
           throw new Error('Cannot change category type');
+        }
+        if (
+          (existing.isDefault || DEFAULT_CATEGORY_IDS.has(existing.id)) &&
+          draft.name !== existing.name
+        ) {
+          throw new Error('Default categories cannot be renamed');
         }
         db.runSync(
           `
@@ -635,6 +746,31 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
     if (!Number.isSafeInteger(draft.dayOfMonth) || draft.dayOfMonth < 1 || draft.dayOfMonth > 31) {
       throw new RangeError(`Invalid dayOfMonth: ${draft.dayOfMonth}`);
     }
+    const frequency: RecurringFrequency = draft.frequency ?? 'monthly';
+    let effectiveStartMonth: YearMonth = draft.startMonth;
+    let storedWeekdays: string | null = null;
+    let storedStartDate: IsoDate | null = null;
+    let storedExcludedDates = '';
+
+    if (frequency === 'weekly') {
+      const normalizedWeekdays = Array.from(new Set(draft.weekdays ?? [])).sort(
+        (a, b) => a - b,
+      );
+      if (normalizedWeekdays.length === 0) {
+        throw new RangeError('Weekly recurring rules require at least one weekday');
+      }
+      const effectiveStartDate =
+        draft.startDate ?? clampDayToMonth(draft.startMonth, 1);
+      effectiveStartMonth = isoDateToYearMonth(effectiveStartDate);
+      const normalizedExcluded = Array.from(
+        new Set(draft.excludedDates ?? []),
+      ).sort();
+
+      storedWeekdays = normalizedWeekdays.join(',');
+      storedStartDate = effectiveStartDate;
+      storedExcludedDates = normalizedExcluded.join(',');
+    }
+
     const trimmedNote = draft.note.trim();
     let savedId: RecurringRuleId | null = null;
 
@@ -642,7 +778,7 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
       if (draft.id !== undefined) {
         const existingRow = db.getFirstSync<unknown>(
           `
-          SELECT id, type, amount, category_id, day_of_month, note, start_month, is_active, created_at
+          SELECT id, type, amount, category_id, day_of_month, note, start_month, is_active, created_at, frequency, weekdays, start_date, excluded_dates
           FROM recurring_rules
           WHERE id = ?
           `,
@@ -654,7 +790,7 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
         db.runSync(
           `
           UPDATE recurring_rules
-          SET type = ?, amount = ?, category_id = ?, day_of_month = ?, note = ?, start_month = ?, is_active = ?
+          SET type = ?, amount = ?, category_id = ?, day_of_month = ?, note = ?, start_month = ?, is_active = ?, frequency = ?, weekdays = ?, start_date = ?, excluded_dates = ?
           WHERE id = ?
           `,
           [
@@ -663,8 +799,12 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
             draft.categoryId,
             draft.dayOfMonth,
             trimmedNote,
-            draft.startMonth,
+            effectiveStartMonth,
             draft.isActive ? 1 : 0,
+            frequency,
+            storedWeekdays,
+            storedStartDate,
+            storedExcludedDates,
             draft.id,
           ],
         );
@@ -674,8 +814,8 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
         db.runSync(
           `
           INSERT INTO recurring_rules (
-            id, type, amount, category_id, day_of_month, note, start_month, is_active, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            id, type, amount, category_id, day_of_month, note, start_month, is_active, created_at, frequency, weekdays, start_date, excluded_dates
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
           [
             newId,
@@ -684,9 +824,13 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
             draft.categoryId,
             draft.dayOfMonth,
             trimmedNote,
-            draft.startMonth,
+            effectiveStartMonth,
             draft.isActive ? 1 : 0,
             nowIsoTimestamp(),
+            frequency,
+            storedWeekdays,
+            storedStartDate,
+            storedExcludedDates,
           ],
         );
         savedId = newId;
@@ -698,7 +842,7 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
     }
     const savedRow = db.getFirstSync<unknown>(
       `
-      SELECT id, type, amount, category_id, day_of_month, note, start_month, is_active, created_at
+      SELECT id, type, amount, category_id, day_of_month, note, start_month, is_active, created_at, frequency, weekdays, start_date, excluded_dates
       FROM recurring_rules
       WHERE id = ?
       `,
@@ -721,51 +865,132 @@ export function createBudgetStore(db: SqlExecutor): BudgetStore {
     }
   }
 
-  function materializeRecurringThrough(targetMonth: YearMonth): number {
-    const activeRules = queryRecurringRules().filter(
-      (rule) => rule.isActive && rule.startMonth <= targetMonth,
-    );
-    if (activeRules.length === 0) {
+  function materializeRecurringThrough(
+    targetMonth: YearMonth,
+    referenceToday: IsoDate = todayIsoDate(),
+  ): number {
+    const monthEnd = clampDayToMonth(targetMonth, 31);
+    const cutoffDate = monthEnd <= referenceToday ? monthEnd : referenceToday;
+
+    const dueMonthlyRules: RecurringRule[] = [];
+    const dueWeeklyRules: RecurringRule[] = [];
+    for (const rule of getRecurringRules()) {
+      if (!rule.isActive) {
+        continue;
+      }
+      if (rule.frequency === 'monthly') {
+        if (rule.startMonth <= targetMonth) {
+          dueMonthlyRules.push(rule);
+        }
+      } else if (
+        rule.weekdays.length > 0 &&
+        (rule.startDate ?? clampDayToMonth(rule.startMonth, 1)) <= cutoffDate
+      ) {
+        dueWeeklyRules.push(rule);
+      }
+    }
+
+    if (dueMonthlyRules.length === 0 && dueWeeklyRules.length === 0) {
       return 0;
     }
 
     let insertedCount = 0;
-    const insertSql = `
+    const insertMonthlySql = `
       INSERT OR IGNORE INTO transactions (
-        id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, receipt_uri
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+        id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, recurring_date, receipt_uri
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+    `;
+    const insertWeeklySql = `
+      INSERT OR IGNORE INTO transactions (
+        id, type, amount, category_id, date, note, created_at, recurring_rule_id, recurring_month, recurring_date, receipt_uri
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)
     `;
 
     db.withTransactionSync(() => {
-      const skipRows = db.getAllSync<unknown>(
-        'SELECT recurring_rule_id, recurring_month FROM recurring_skips',
-        [],
-      );
-      const skippedKeys = new Set<string>();
-      for (const row of skipRows) {
-        const skip = parseRecurringSkipRow(row);
-        skippedKeys.add(`${skip.recurringRuleId}|${skip.recurringMonth}`);
+      if (dueMonthlyRules.length > 0) {
+        const skipRows = db.getAllSync<unknown>(
+          'SELECT recurring_rule_id, recurring_month FROM recurring_skips',
+          [],
+        );
+        const skippedKeys = new Set<string>();
+        for (const row of skipRows) {
+          const skip = parseRecurringSkipRow(row);
+          skippedKeys.add(`${skip.recurringRuleId}|${skip.recurringMonth}`);
+        }
+
+        for (const rule of dueMonthlyRules) {
+          let monthCursor = rule.startMonth;
+          while (monthCursor <= targetMonth) {
+            if (!skippedKeys.has(`${rule.id}|${monthCursor}`)) {
+              const date = clampDayToMonth(monthCursor, rule.dayOfMonth);
+              const result = db.runSync(insertMonthlySql, [
+                createTransactionId(),
+                rule.type,
+                rule.amount,
+                rule.categoryId,
+                date,
+                rule.note,
+                nowIsoTimestamp(),
+                rule.id,
+                monthCursor,
+              ]);
+              insertedCount += result.changes;
+            }
+            monthCursor = stepYearMonth(monthCursor, 1);
+          }
+        }
       }
 
-      for (const rule of activeRules) {
-        let monthCursor = rule.startMonth;
-        while (monthCursor <= targetMonth) {
-          if (!skippedKeys.has(`${rule.id}|${monthCursor}`)) {
-            const date = clampDayToMonth(monthCursor, rule.dayOfMonth);
-            const result = db.runSync(insertSql, [
-              createTransactionId(),
-              rule.type,
-              rule.amount,
-              rule.categoryId,
-              date,
-              rule.note,
-              nowIsoTimestamp(),
-              rule.id,
-              monthCursor,
-            ]);
-            insertedCount += result.changes;
+      if (dueWeeklyRules.length > 0) {
+        const dateSkipRows = db.getAllSync<unknown>(
+          'SELECT recurring_rule_id, recurring_date FROM recurring_date_skips',
+          [],
+        );
+        const skippedDateKeys = new Set<string>();
+        for (const row of dateSkipRows) {
+          const skip = parseRecurringDateSkipRow(row);
+          skippedDateKeys.add(`${skip.recurringRuleId}|${skip.recurringDate}`);
+        }
+
+        const existingDateRows = db.getAllSync<unknown>(
+          'SELECT recurring_rule_id, recurring_date FROM transactions WHERE recurring_rule_id IS NOT NULL AND recurring_date IS NOT NULL',
+          [],
+        );
+        const existingDateKeys = new Set<string>();
+        for (const row of existingDateRows) {
+          const entry = parseRecurringDateSkipRow(row);
+          existingDateKeys.add(`${entry.recurringRuleId}|${entry.recurringDate}`);
+        }
+
+        for (const rule of dueWeeklyRules) {
+          const startDate = rule.startDate ?? clampDayToMonth(rule.startMonth, 1);
+          const weekdaySet = new Set<WeekdayIndex>(rule.weekdays);
+          const excludedSet = new Set<IsoDate>(rule.excludedDates);
+          let cursor = startDate;
+          while (cursor <= cutoffDate) {
+            const weekday = getIsoDateWeekday(cursor);
+            const dateKey = `${rule.id}|${cursor}`;
+            if (
+              weekdaySet.has(weekday) &&
+              !excludedSet.has(cursor) &&
+              !skippedDateKeys.has(dateKey) &&
+              !existingDateKeys.has(dateKey)
+            ) {
+              const result = db.runSync(insertWeeklySql, [
+                createTransactionId(),
+                rule.type,
+                rule.amount,
+                rule.categoryId,
+                cursor,
+                rule.note,
+                nowIsoTimestamp(),
+                rule.id,
+                cursor,
+              ]);
+              insertedCount += result.changes;
+            }
+            cursor = shiftIsoDate(cursor, 1);
           }
-          monthCursor = stepYearMonth(monthCursor, 1);
         }
       }
     });
