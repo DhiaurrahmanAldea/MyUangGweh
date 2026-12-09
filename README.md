@@ -1,6 +1,18 @@
-# MyUangGweh
+<p align="center">
+  <img src="./assets/icon.png" alt="MyUangGweh app icon" width="108" />
+</p>
 
-Offline-first personal budgeting app for Android and iOS built with Expo, React Native, TypeScript, and local SQLite (`expo-sqlite`). Track monthly income and expenses, manage recurring bills and workday commutes, inspect spending by category, and keep all financial records stored locally on your device.
+<h1 align="center">MyUangGweh</h1>
+
+<p align="center">
+  Offline-first personal budgeting app for Android and iOS built with Expo, React Native, TypeScript, and local SQLite (<code>expo-sqlite</code>). Track monthly income and expenses, manage recurring bills and workday commutes, inspect spending by category, and keep all financial records stored locally on your device.
+</p>
+
+## Screenshots
+
+| Home | Transactions | Reports | Categories |
+| :---: | :---: | :---: | :---: |
+| <img src="./docs/screenshots/home.jpg" alt="Home dashboard" width="200" /> | <img src="./docs/screenshots/transactions.jpg" alt="Transactions list" width="200" /> | <img src="./docs/screenshots/reports.jpg" alt="Monthly reports" width="200" /> | <img src="./docs/screenshots/categories.jpg" alt="Categories" width="200" /> |
 
 ## Features
 
